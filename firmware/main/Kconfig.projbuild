@@ -1,0 +1,35 @@
+menu "Fall detection firmware"
+
+    config APP_WIFI_SSID
+        string "WiFi SSID"
+        default ""
+
+    config APP_WIFI_PASSWORD
+        string "WiFi password"
+        default ""
+
+    config APP_UDP_HOST
+        string "UDP receiver IPv4 address"
+        default "255.255.255.255"
+
+    config APP_UDP_PORT
+        int "UDP receiver port"
+        default 5005
+        range 1 65535
+
+    config APP_MPU6050_SDA_GPIO
+        int "MPU6050 SDA GPIO"
+        default 8
+        range 0 48
+
+    config APP_MPU6050_SCL_GPIO
+        int "MPU6050 SCL GPIO"
+        default 9
+        range 0 48
+
+    config APP_MPU6050_I2C_ADDRESS
+        hex "MPU6050 I2C address"
+        default 0x68
+        range 0x08 0x77
+
+endmenu

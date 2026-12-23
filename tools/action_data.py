@@ -18,6 +18,21 @@ from typing import Any, Mapping
 
 import numpy as np
 
+from tools.preprocessing import (
+    EXPECTED_DELTA_US,
+    FEATURE_ORDER,
+    MAX_GAP_MISSING_SAMPLES,
+    MAX_JITTER_US,
+    MEDIAN_DELTA_TOLERANCE_US,
+    SAMPLE_RATE_HZ,
+    WINDOW_SAMPLES,
+    WINDOW_STRIDE,
+    StreamingWindowBuffer,
+    count_windows,
+    features_from_axes,
+    normalize_window,
+    segment_bounds,
+)
 from tools.protocol import INT16_MAX, INT16_MIN, INT64_MAX, UINT32_MAX
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -25,17 +40,7 @@ DEFAULT_RAW_ROOT = REPO_ROOT / "artifacts" / "datasets" / "raw"
 
 SCHEMA_VERSION = 1
 SPLIT_NAMES = ("train", "validation", "test")
-FEATURE_ORDER = ("ax", "ay", "az", "rms")
 CSV_FIELDS = ("t_us", "seq", "ax", "ay", "az", "gx", "gy", "gz", "temp_raw")
-WINDOW_SAMPLES = 200
-WINDOW_STRIDE = 100
-SAMPLE_RATE_HZ = 50
-
-# Capture cadence: 50 Hz, so 20,000 us between samples. The median must stay
-# within +/-10% of that; a delta above 1.5 intervals is a dropped packet.
-EXPECTED_DELTA_US = 20_000
-MEDIAN_DELTA_TOLERANCE_US = 2_000
-MAX_GAP_US = 30_000
 
 PROPORTION_SUM_TOLERANCE = 1e-6
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
@@ -115,6 +120,7 @@ class RecordingData:
     path: Path
     features: np.ndarray  # (samples, 4) raw ax, ay, az, RMS
     stats: RecordingStats
+    gap_starts: tuple[int, ...] = ()  # row index that begins a new contiguous segment
 
 
 @dataclass(frozen=True)
@@ -404,16 +410,39 @@ def read_recording_csv(path: Path) -> RecordingData:
 
     timestamps = [row[0] for row in rows]
     sequences = [row[1] for row in rows]
+    gap_starts: list[int] = []
     for index in range(1, len(rows)):
-        if timestamps[index] <= timestamps[index - 1]:
+        delta = timestamps[index] - timestamps[index - 1]
+        if delta <= 0:
             raise RecordingError(
                 f"{path}: t_us is not strictly increasing at line {index + 2}"
             )
-        if sequences[index] != sequences[index - 1] + 1:
+        seq_step = sequences[index] - sequences[index - 1]
+        if seq_step < 1:
             raise RecordingError(
-                f"{path}: seq jumps from {sequences[index - 1]} to {sequences[index]} "
-                f"(expected {sequences[index - 1] + 1})"
+                f"{path}: seq is not strictly increasing at line {index + 2}"
             )
+        missing = seq_step - 1
+        if missing > MAX_GAP_MISSING_SAMPLES:
+            raise RecordingError(
+                f"{path}: packet gap of {missing} missing samples before line "
+                f"{index + 2} exceeds limit {MAX_GAP_MISSING_SAMPLES}"
+            )
+        if missing == 0:
+            if delta > MAX_JITTER_US:
+                raise RecordingError(
+                    f"{path}: timestamp gap of {delta} us before line {index + 2} "
+                    "without missing sequence samples"
+                )
+        else:
+            expected = seq_step * EXPECTED_DELTA_US
+            tolerance = seq_step * MEDIAN_DELTA_TOLERANCE_US
+            if abs(delta - expected) > tolerance:
+                raise RecordingError(
+                    f"{path}: timestamp delta {delta} us before line {index + 2} "
+                    f"does not match seq gap of {missing} missing samples"
+                )
+            gap_starts.append(index)
 
     deltas = np.diff(np.asarray(timestamps, dtype=np.int64))
     median_delta = float(np.median(deltas))
@@ -422,35 +451,43 @@ def read_recording_csv(path: Path) -> RecordingData:
             f"{path}: median sample spacing {median_delta:.0f} us is inconsistent with "
             f"{EXPECTED_DELTA_US} us ({SAMPLE_RATE_HZ} Hz)"
         )
-    gap_indices = np.flatnonzero(deltas > MAX_GAP_US)
-    if gap_indices.size:
-        first = int(gap_indices[0])
-        raise RecordingError(
-            f"{path}: packet gap of {int(deltas[first])} us before line {first + 3} "
-            f"(limit {MAX_GAP_US} us)"
-        )
 
     values = np.asarray(rows, dtype=np.float64)
-    ax, ay, az = values[:, 2], values[:, 3], values[:, 4]
-    rms = np.sqrt(ax * ax + ay * ay + az * az)
-    features = np.column_stack((ax, ay, az, rms))
+    features = features_from_axes(values[:, 2], values[:, 3], values[:, 4])
     if not np.isfinite(features).all():
         raise RecordingError(f"{path}: recording contains non-finite feature values")
 
+    gap_tuple = tuple(gap_starts)
+    window_count = count_windows(len(rows), gap_tuple)
+    if window_count == 0:
+        raise RecordingError(
+            f"{path}: no contiguous segment can form one {WINDOW_SAMPLES}-sample window"
+        )
+
     stats = RecordingStats(
         sample_count=len(rows),
-        window_count=(len(rows) - WINDOW_SAMPLES) // WINDOW_STRIDE + 1,
+        window_count=window_count,
         median_delta_us=median_delta,
         min_delta_us=int(deltas.min()),
         max_delta_us=int(deltas.max()),
-        packet_gaps=int(gap_indices.size),
+        packet_gaps=len(gap_tuple),
     )
-    return RecordingData(path=path, features=features, stats=stats)
+    return RecordingData(path=path, features=features, stats=stats, gap_starts=gap_tuple)
 
 
-def _windows(features: np.ndarray) -> np.ndarray:
-    starts = range(0, len(features) - WINDOW_SAMPLES + 1, WINDOW_STRIDE)
-    return np.stack([features[start : start + WINDOW_SAMPLES] for start in starts])
+def _windows(features: np.ndarray, gap_starts: tuple[int, ...] = ()) -> np.ndarray:
+    windows: list[np.ndarray] = []
+    for start, stop in segment_bounds(len(features), gap_starts):
+        buffer = StreamingWindowBuffer()
+        for row in features[start:stop]:
+            window = buffer.add(row)
+            if window is not None:
+                windows.append(window)
+    if not windows:
+        raise RecordingError(
+            f"no contiguous segment can form one {WINDOW_SAMPLES}-sample window"
+        )
+    return np.stack(windows)
 
 
 def prepare_data(manifest: Manifest) -> PreparedData:
@@ -485,8 +522,8 @@ def prepare_data(manifest: Manifest) -> PreparedData:
     diagnostics: list[RecordingDiagnostics] = []
 
     for recording, data in readings:
-        windows = _windows(data.features)
-        normalized = ((windows - mean) / std).astype(np.float32)
+        windows = _windows(data.features, data.gap_starts)
+        normalized = normalize_window(windows, mean, std)
         split_x[recording.split].append(normalized)
         split_y[recording.split].append(
             np.full(len(normalized), label_index[recording.label], dtype=np.int64)

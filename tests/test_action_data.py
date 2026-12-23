@@ -31,7 +31,7 @@ def write_recording(
     start_us: int = 1_000_000,
     deltas: list[int] | None = None,
     seq_start: int = 0,
-    seq_jump_at: int | None = None,
+    gaps: dict[int, int] | None = None,
     ax: int = 1,
     ay: int = 2,
     az: int = 10,
@@ -40,11 +40,18 @@ def write_recording(
     path.parent.mkdir(parents=True, exist_ok=True)
     lines = [",".join(header)]
     timestamp = start_us
+    sequence = seq_start
+    gaps = gaps or {}
     for index in range(count):
         if index:
-            step = deltas[(index - 1) % len(deltas)] if deltas else 20_000
-            timestamp += step
-        sequence = seq_start + index + (1 if seq_jump_at and index > seq_jump_at else 0)
+            if index in gaps:
+                missing = gaps[index]
+                timestamp += (missing + 1) * 20_000
+                sequence += missing + 1
+            else:
+                step = deltas[(index - 1) % len(deltas)] if deltas else 20_000
+                timestamp += step
+                sequence += 1
         lines.append(f"{timestamp},{sequence},{ax},{ay},{az},0,0,0,0")
     path.write_text("\n".join(lines) + "\n")
     return path
@@ -215,14 +222,46 @@ def test_accepts_small_timestamp_jitter(tmp_path: Path) -> None:
     "deltas, match",
     [
         ([10_000], "median sample spacing"),
-        ([20_000] * 10 + [60_000] + [20_000] * 20, "packet gap"),
+        ([20_000] * 10 + [60_000] + [20_000] * 20, "without missing sequence samples"),
     ],
 )
-def test_rejects_rate_mismatch_and_packet_gaps(
+def test_rejects_rate_mismatch_and_timestamp_gaps_without_sequence_loss(
     tmp_path: Path, deltas: list[int], match: str
 ) -> None:
     path = write_recording(tmp_path / "fall" / "one.csv", count=200, deltas=deltas)
     with pytest.raises(RecordingError, match=match):
+        read_recording_csv(path)
+
+
+def test_accepts_gap_up_to_ten_missing_samples(tmp_path: Path) -> None:
+    path = write_recording(
+        tmp_path / "fall" / "one.csv", count=450, gaps={200: 10}
+    )
+    data = read_recording_csv(path)
+    assert data.stats.packet_gaps == 1
+    assert data.gap_starts == (200,)
+    # Segments are 200 and 250 samples; a window never spans the gap.
+    assert data.stats.window_count == 2
+
+
+def test_rejects_gap_over_ten_missing_samples(tmp_path: Path) -> None:
+    path = write_recording(
+        tmp_path / "fall" / "one.csv", count=450, gaps={200: 11}
+    )
+    with pytest.raises(RecordingError, match="exceeds limit 10"):
+        read_recording_csv(path)
+
+
+def test_rejects_timestamp_gap_inconsistent_with_sequence_gap(tmp_path: Path) -> None:
+    path = write_recording(tmp_path / "fall" / "one.csv", count=200)
+    lines = path.read_text().splitlines()
+    # seq jumps by 2 (one missing sample) but timestamps still advance 20 ms.
+    for line_index in range(100, len(lines)):
+        fields = lines[line_index].split(",")
+        fields[1] = str(int(fields[1]) + 1)
+        lines[line_index] = ",".join(fields)
+    path.write_text("\n".join(lines) + "\n")
+    with pytest.raises(RecordingError, match="does not match seq gap"):
         read_recording_csv(path)
 
 
@@ -275,9 +314,14 @@ def test_rejects_non_increasing_timestamp(tmp_path: Path) -> None:
         read_recording_csv(path)
 
 
-def test_rejects_sequence_gap(tmp_path: Path) -> None:
-    path = write_recording(tmp_path / "fall" / "one.csv", seq_jump_at=10)
-    with pytest.raises(RecordingError, match="seq jumps"):
+def test_rejects_non_increasing_sequence(tmp_path: Path) -> None:
+    path = write_recording(tmp_path / "fall" / "one.csv", count=200)
+    lines = path.read_text().splitlines()
+    fields = lines[100].split(",")
+    fields[1] = lines[99].split(",")[1]
+    lines[100] = ",".join(fields)
+    path.write_text("\n".join(lines) + "\n")
+    with pytest.raises(RecordingError, match="seq is not strictly increasing"):
         read_recording_csv(path)
 
 

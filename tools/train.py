@@ -494,7 +494,7 @@ def main() -> None:
         "--split",
         required=True,
         type=Path,
-        help="validated split manifest JSON (never generated implicitly)",
+        help="validated split manifest JSON",
     )
     parser.add_argument(
         "--raw-root",

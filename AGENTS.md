@@ -23,12 +23,13 @@ Do not commit recorded datasets, trained weights, quantized binaries, or `firmwa
 
 ## Build, Test, and Development Commands
 
-Create a Python 3.12 virtual environment for ML tooling; keep it separate from ESP-IDF's Python environment. Once tooling exists, prefer these stable entry points:
+Use the repository's Python 3.12 ML environment at `tools/.venv/`; install or update its dependencies from `tools/requirements.txt`. Keep it separate from ESP-IDF's Python environment. Run commands from the repository root:
 
 ```bash
-python -m pytest
-python -m src.train
-python -m src.export --checkpoint artifacts/model.pt
+tools/.venv/bin/python -m pytest
+tools/.venv/bin/python -m tools.train --split artifacts/datasets/splits/<split-id>.json
+tools/.venv/bin/python -m tools.quantize --checkpoint artifacts/checkpoints/<run-id>.pt --split artifacts/datasets/splits/<split-id>.json
+tools/.venv/bin/python -m tools.quantize_probe --checkpoint artifacts/checkpoints/<run-id>.pt --split artifacts/datasets/splits/<split-id>.json
 source /home/ninh/.espressif/python_env/idf6.1_py3.14_env/bin/activate.fish
 idf.py -C firmware build
 ```

@@ -4,12 +4,21 @@ This repository contains the data, training, and firmware tools for a wearable I
 
 The workflow is in progress. The firmware source expects a specifically named `prototype.espdl` artifact, and hardware behavior still needs a clean build and replay validation. Do not treat a successful Python run as evidence of deployment.
 
+## Prototype product demo
+
+The demo below shows the model running on the ESP32-S3 and producing live predictions:
+
+![ESP32-S3 prototype running live action predictions](assets/demo.gif)
+
+## Example dataset
+
+To train from scratch without first collecting your own recordings, download the example dataset and split JSON manifest from [the shared Google Drive folder](https://drive.google.com/drive/folders/1XbAXwmKF7Lclmd9hPWujpoQ05mFSYujS?usp=sharing). These example files are not committed to GitHub. Place the dataset and manifest in the expected local artifact paths, then follow the training steps below.
+
 ## Repository layout
 
 - `tools/`: Python data capture, dataset splitting, preprocessing, training, quantization, UDP prediction, and visualization tools.
 - `tests/`: Python tests corresponding to the tools.
 - `firmware/`: ESP-IDF application, MPU6050 driver, ESP-DL model runner, and RGB LED status output.
-- `docs/plan.md`: model, data, export, and firmware contracts.
 - `artifacts/`: local datasets, checkpoints, reports, and exports. Generated contents are ignored by Git.
 
 ## Requirements and setup

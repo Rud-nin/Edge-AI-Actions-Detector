@@ -32,7 +32,7 @@ tools/.venv/bin/python -m pytest
 tools/.venv/bin/python -m tools.train --split artifacts/datasets/splits/<split-id>.json
 tools/.venv/bin/python -m tools.quantize --checkpoint artifacts/checkpoints/<run-id>.pt --split artifacts/datasets/splits/<split-id>.json
 tools/.venv/bin/python -m tools.quantize_probe --checkpoint artifacts/checkpoints/<run-id>.pt --split artifacts/datasets/splits/<split-id>.json
-source /home/ninh/.espressif/python_env/idf6.1_py3.14_env/bin/activate.fish
+source $IDF_PATH/export.fish
 idf.py -C firmware build
 ```
 

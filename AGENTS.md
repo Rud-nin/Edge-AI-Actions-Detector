@@ -4,6 +4,8 @@
 
 This repository develops a wearable action-detection CNN-LSTM for ESP32-S3 using self-recorded data. The current source of truth is `docs/plan.md`.
 
+The firmware target board is an ESP32-S3-N16R8 (16 MB flash, 8 MB PSRAM).
+
 Keep the planned implementation organized by responsibility:
 
 - `src/`: Python 3.12 data preparation, model, training, evaluation, and export tools.

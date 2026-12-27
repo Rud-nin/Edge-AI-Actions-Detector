@@ -49,7 +49,7 @@ def quantize(checkpoint_path: Path, split_path: Path, raw_root: Path, output: Pa
         calib_dataloader=loader,
         calib_steps=len(loader),
         input_shape=[1, WINDOW_SAMPLES, NUM_FEATURES],
-        target="c",
+        target="esp32s3",
         num_of_bits=8,
         collate_fn=_input_batch,
         device="cpu",

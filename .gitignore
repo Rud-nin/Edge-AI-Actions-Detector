@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 artifacts/
 firmware/build/
+firmware/managed_components/
 # Contains the WiFi credentials set in menuconfig.
 firmware/sdkconfig
 firmware/sdkconfig.old

@@ -18,25 +18,26 @@ constexpr char TAG[] = "wifi";
 
 constexpr EventBits_t WIFI_CONNECTED_BIT = BIT0;
 constexpr EventBits_t WIFI_FAILED_BIT = BIT1;
-constexpr int WIFI_MAX_RETRIES = 5;
+constexpr int WIFI_MAX_ATTEMPTS = 5;
 constexpr int WIFI_CONNECT_TIMEOUT_MS = 30000;
 
 EventGroupHandle_t wifi_events = nullptr;
-int wifi_retry_count = 0;
+int wifi_attempts = 0;
 
 void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id,
                         void *event_data)
 {
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
+        wifi_attempts = 1;
         const esp_err_t err = esp_wifi_connect();
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "connect failed: %s", esp_err_to_name(err));
             xEventGroupSetBits(wifi_events, WIFI_FAILED_BIT);
         }
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
-        if (wifi_retry_count < WIFI_MAX_RETRIES) {
-            ++wifi_retry_count;
-            ESP_LOGW(TAG, "disconnected, retry %d/%d", wifi_retry_count, WIFI_MAX_RETRIES);
+        if (wifi_attempts < WIFI_MAX_ATTEMPTS) {
+            ++wifi_attempts;
+            ESP_LOGW(TAG, "disconnected, attempt %d/%d", wifi_attempts, WIFI_MAX_ATTEMPTS);
             const esp_err_t err = esp_wifi_connect();
             if (err != ESP_OK) {
                 ESP_LOGE(TAG, "reconnect failed: %s", esp_err_to_name(err));
@@ -48,7 +49,6 @@ void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id
     } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
         const auto *event = static_cast<const ip_event_got_ip_t *>(event_data);
         ESP_LOGI(TAG, "got IP " IPSTR, IP2STR(&event->ip_info.ip));
-        wifi_retry_count = 0;
         xEventGroupSetBits(wifi_events, WIFI_CONNECTED_BIT);
     }
 }
@@ -71,6 +71,7 @@ esp_err_t wifi_connect(void)
 
     wifi_events = xEventGroupCreate();
     ESP_RETURN_ON_FALSE(wifi_events != nullptr, ESP_ERR_NO_MEM, TAG, "event group");
+    wifi_attempts = 0;
 
     ESP_RETURN_ON_FALSE(esp_netif_create_default_wifi_sta() != nullptr, ESP_ERR_NO_MEM, TAG,
                         "default STA netif");
@@ -104,9 +105,12 @@ esp_err_t wifi_connect(void)
         return ESP_OK;
     }
     if (bits & WIFI_FAILED_BIT) {
+        (void)esp_wifi_stop();
         ESP_LOGE(TAG, "could not connect to %s", CONFIG_APP_WIFI_SSID);
         return ESP_FAIL;
     }
-    ESP_LOGE(TAG, "WiFi connection timed out");
+    xEventGroupSetBits(wifi_events, WIFI_FAILED_BIT);
+    (void)esp_wifi_stop();
+    ESP_LOGE(TAG, "WiFi connection timed out after %d attempts", wifi_attempts);
     return ESP_ERR_TIMEOUT;
 }
